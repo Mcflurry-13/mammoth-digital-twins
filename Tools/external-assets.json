@@ -1,0 +1,61 @@
+{
+  "repository": "cora-lee/colex",
+  "commit": "43eec9f555b7d80303d2755f3cf67566803736f1",
+  "files": [
+    {
+      "path": "Assets/LocalReview/UphillSample/Squirrel.asset",
+      "sha256": "d8193c0a9f40661d584d7b5e51b41db00235285ddea7c858d427966738ad168a",
+      "bytes": 1453640
+    },
+    {
+      "path": "Assets/LocalReview/UphillSample/Mammoth.asset",
+      "sha256": "2e3ef4a279dde88b82f3b7b3e22d354938d3a60332aa080f5000209a3d37464f",
+      "bytes": 11617290
+    },
+    {
+      "path": "Assets/LocalReview/ValleyHaven/Herd 1 Mammoth final matte mesh.asset",
+      "sha256": "fdfe01d8d234d0fa67f390c4be9ed56b6228bb2ed0595f113f58123379d4ef3c",
+      "bytes": 6723986
+    },
+    {
+      "path": "Assets/LocalReview/ValleyHaven/Herd 0 Mammoth final matte mesh.asset",
+      "sha256": "6e0d19e0cbb9ebdd0e6006520736acf89422ed6ae2cc3c896c6c5bd2d9ac2d5d",
+      "bytes": 6723986
+    },
+    {
+      "path": "Assets/LocalReview/IceCaveV13/Suspended curved ice chute.asset",
+      "sha256": "c08db0fab9ce078ec0164d0eb29b23577e226adc64bc16a971dbebc8655c2b8c",
+      "bytes": 643416
+    },
+    {
+      "path": "Assets/LocalReview/IceCaveV13/SummitApproachBlend0.asset",
+      "sha256": "95b0dea12234aba9315887062e08363de7a92ca1a43c12639f256150e52aeea6",
+      "bytes": 804638
+    },
+    {
+      "path": "Assets/LocalReview/SunsetDescent/DownstreamMesh196.asset",
+      "sha256": "11d6e2dee457b74e10de25cae1fccd380bf34fc2b1513c10a71d9be8d038f160",
+      "bytes": 1053302
+    },
+    {
+      "path": "Assets/LocalReview/SunsetDescent/DownstreamMesh930.asset",
+      "sha256": "a19ccdeb4c3374f77b598dece0832f56c6dc0f9feb351a6b2e257058429e21a6",
+      "bytes": 702923
+    },
+    {
+      "path": "Assets/Mammoth/Generated/Adventure Grass Ground.asset",
+      "sha256": "86cdf32e506b2582d0a2bb186864ee7ce53f07693f4c9d43261523a7b031e2d2",
+      "bytes": 1053307
+    },
+    {
+      "path": "Assets/Mammoth/Generated/Adventure Snow Ground.asset",
+      "sha256": "b40df77fd93656c74b50bf50d0e833d87a83aff241645dd79770e0b365ef8cfc",
+      "bytes": 1559224
+    },
+    {
+      "path": "Assets/Mammoth/Models/yolov8n-pose.onnx",
+      "sha256": "cac75fc6a35ad54dcf859495e0420aed14f0fe713911fb484f6d9dd19f233c28",
+      "bytes": 13288690
+    }
+  ]
+}
