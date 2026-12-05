@@ -2,8 +2,8 @@
   "format": "mammoth-mapping-handoff",
   "version": 3,
   "exportedAtUtc": "2026-11-26T21:23:59.663498+00:00",
-  "settingsRevision": "a74d9e1e785f",
-  "stage": "prototype; three-person validation pending; Unity integration not implemented",
+  "settingsRevision": "playtest-94e8411f4b49",
+  "stage": "Unity playtest: forgiving clap detection",
   "roles": {
     "left": "speed",
     "center": "direction",
@@ -25,9 +25,9 @@
     "lane_time": 0.25,
     "jump_hand_trigger": 0.8,
     "jump_hand_reset": -0.15,
-    "clap_close": 0.35,
-    "clap_open": 0.9,
-    "clap_cooldown": 0.35,
+    "clap_close": 0.5,
+    "clap_open": 0.7,
+    "clap_cooldown": 0.2,
     "jump_duration": 0.75,
     "jump_height": 1.5
   },

@@ -28,6 +28,7 @@ namespace Mammoth
         double jumpAt = -100;
 
         bool grabReady;
+        double lastClapTrackedAt = -100;
         int grabCount;
         double grabAt = -100;
 
@@ -48,7 +49,7 @@ namespace Mammoth
             speed = 0; travelSpeed = 0;
             lane = 0;
             directionReady = false; jumpReady = false; grabReady = false;
-            jumpAt = -100; grabAt = -100;
+            jumpAt = -100; grabAt = -100; lastClapTrackedAt = -100;
             jumpCount = 0; grabCount = 0;
             lastNow = null;
         }
@@ -135,7 +136,10 @@ namespace Mammoth
 
             bool clapTrackedField = c.HasValue && c.Value.clapValid;
             float handDistance = clapTrackedField ? c.Value.handDistance : 0f;
-            if (!active || !clapTrackedField) grabReady = false;
+            if (clapTrackedField) lastClapTrackedAt = now;
+            if (!active || (!clapTrackedField && now - lastClapTrackedAt > .15)) grabReady = false;
+            // Keep the armed state across a brief wrist occlusion, but never fire on missing data.
+            else if (!clapTrackedField) { }
             else if (handDistance >= cfg.clap_open) grabReady = true;
             else if (handDistance <= cfg.clap_close && grabReady && now - grabAt >= cfg.clap_cooldown)
             {

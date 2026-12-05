@@ -50,9 +50,8 @@ namespace Mammoth
             transform.Rotate(0f, spin * Time.deltaTime, 0f, Space.World);
             float bob = Mathf.Sin(Time.time * 2.2f + bobPhase) * 0.08f;
             transform.position = basePos + new Vector3(0f, bob, 0f);
-            // Reach outline from the doc, done as a gentle pulse in size so it
-            // needs no extra shader: the acorn swells while the trunk can reach it.
-            float pulse = reachable ? 1.25f + Mathf.Sin(Time.time * 10f) * 0.08f : 1f;
+            // A single gentle size change marks reachability, without repeated flashing.
+            float pulse = reachable ? 1.08f : 1f;
             transform.localScale = Vector3.Lerp(transform.localScale, baseScale * pulse, 1f - Mathf.Exp(-14f * Time.deltaTime));
         }
 

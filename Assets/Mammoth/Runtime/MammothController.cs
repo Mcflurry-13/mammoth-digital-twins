@@ -21,6 +21,8 @@ namespace Mammoth
     public class MammothController : MonoBehaviour
     {
         public MammothStateReceiver receiver;
+        public MammothArtPath artPath;
+        public float RouteDistance(Transform t) { var a = t.GetComponent<MammothRouteAnchor>(); return a ? a.distance : artPath && artPath.Valid ? artPath.DistanceAtWorldZ(t.position.z) : t.position.z; }
 
         [Tooltip("Unity units per test-world unit. Agree on this with the mapping owner and recheck speed, steering and jump height in the scene.")]
         public float worldScale = 1f;
@@ -43,6 +45,8 @@ namespace Mammoth
         public MammothTerrainSegment[] terrain = System.Array.Empty<MammothTerrainSegment>();
         [Tooltip("Travel speed multiplier while inside a Mud segment.")]
         public float mudSpeedFactor = 0.45f;
+        [Tooltip("Forward speed boost on ice. Lowering input speed still slows the mammoth.")]
+        public float iceSpeedFactor = 1.3f;
         [Tooltip("Sideways slide amplitude (Unity units) while on slick ice.")]
         public float iceSlideAmplitude = 0.55f;
         [Tooltip("How fast the ice slide sways.")]
@@ -70,10 +74,10 @@ namespace Mammoth
         public float steerResponse = 7f;
 
         [Header("Grab (trunk reach box, Unity units)")]
-        public float grabWindow = 0.3f;
-        public float reachForward = 2.4f;
-        public float reachBack = 1.0f;
-        public float reachLateral = 1.4f;
+        public float grabWindow = 0.45f;
+        public float reachForward = 3.8f;
+        public float reachBack = 2.0f;
+        public float reachLateral = 1.5f;
         public float reachVertical = 0.9f;
 
         [Header("Set by MammothGameFlow")]
@@ -103,7 +107,7 @@ namespace Mammoth
         /// <summary>-1..1 current tilt input after the dead zone.</summary>
         public float Steer { get; private set; }
         public bool Airborne => cfg != null && motion.Airborne(clock, cfg);
-        public float GroundY => MammothRoute.Height(distance);
+        public float GroundY => artPath && artPath.Valid ? artPath.Position(distance, EffectiveLateral).y : MammothRoute.Height(distance);
         public MammothTerrainType CurrentTerrain { get; private set; }
         /// <summary>Sideways position including the ice slide.</summary>
         public float EffectiveLateral => Mathf.Clamp(lateral + iceDrift, -MammothRoute.SteerLimit, MammothRoute.SteerLimit);
@@ -112,6 +116,9 @@ namespace Mammoth
         public event Action OnEmptyGrab;
         public event Action OnJumped;
         public event Action OnCollision;
+        public event Action OnObstacleCleared;
+        readonly System.Collections.Generic.HashSet<MammothObstacle> jumpCandidates = new System.Collections.Generic.HashSet<MammothObstacle>();
+        readonly System.Collections.Generic.HashSet<MammothObstacle> clearedObstacles = new System.Collections.Generic.HashSet<MammothObstacle>();
 
         [Header("Collisions (doc proposal)")]
         public int collisionPenalty = 5;
@@ -132,6 +139,9 @@ namespace Mammoth
         double sitUntil = -1;
         double jumpEndsAt = -1;
         double lastGrabClock = -10;
+        double lastSuccessfulGrabClock = -100, lastMissClock = -100;
+        readonly HashSet<int> approachedRewards = new HashSet<int>();
+        readonly HashSet<int> missedRewards = new HashSet<int>();
         float grabPoseUntil = -1f;
 
         /// <summary>Seconds of play in this run (stops while paused or finished).</summary>
@@ -203,10 +213,15 @@ namespace Mammoth
             collectedIds.Clear();
             motion = new MammothMotion();
             grabOpen = false;
+            lastGrabClock = -10;
+            lastSuccessfulGrabClock = lastMissClock = -100;
+            approachedRewards.Clear(); missedRewards.Clear();
+            grabOpenUntil = -1;
             slowUntil = -1; protectUntil = -1; sitUntil = -1; grabPoseUntil = -1f;
             RunTime = 0f;
             keySpeed = Mathf.Lerp(cfg.min_speed, cfg.max_speed, 0.4f);
             foreach (var o in MammothObstacle.Active) o.hitThisPass = false;
+            jumpCandidates.Clear(); clearedObstacles.Clear();
             SetTrunkRaised(false);
             foreach (var r in FindObjectsByType<MammothReward>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 if (!r.practice) r.ResetForRun();
@@ -236,28 +251,32 @@ namespace Mammoth
 
             // On ice the mammoth keeps its sideways momentum (slow to respond,
             // slow to stop) and gets nudged back and forth, so it really slides.
+            float iceRisk = Mathf.Clamp01(throttle);
+            float slipStrength = Mathf.Lerp(.22f, 1f, iceRisk * iceRisk);
             float targetVel = allowSteer ? steerIn * steerSpeed : 0f;
             if (onIce && allowSteer)
             {
                 // A small tilt becomes a big slide; level hands don't stop it
                 // (target follows the current drift, so momentum carries on).
                 float amp = Mathf.Clamp(steerIn * iceSteerGain, -1f, 1f);
-                targetVel = Mathf.Abs(steerIn) > 0.02f ? amp * iceSlideSpeed : lateralVel * 0.97f;
+                targetVel = Mathf.Abs(steerIn) > 0.02f ? amp * iceSlideSpeed * Mathf.Lerp(.45f, 1f, iceRisk) : lateralVel * Mathf.Lerp(.35f, .97f, iceRisk);
             }
-            float resp = onIce ? iceSteerResponse * (Mathf.Abs(steerIn) > 0.02f ? 2.2f : 1f) : steerResponse;
+            float resp = onIce ? Mathf.Lerp(3.5f, iceSteerResponse, iceRisk) * (Mathf.Abs(steerIn) > 0.02f ? 2.2f : 1f) : steerResponse;
             lateralVel += (targetVel - lateralVel) * (1f - Mathf.Exp(-resp * dt));
-            if (onIce) lateralVel += Mathf.Sin((float)clock * iceSlideFrequency + distance * 0.07f) * iceSlidePush * dt;
+            if (onIce) lateralVel += Mathf.Sin((float)clock * iceSlideFrequency + distance * 0.07f) * iceSlidePush * slipStrength * dt;
             if (!clockRunning) lateralVel = 0f;
             float nextLateral = lateral + lateralVel * dt * worldScale;
             if (Mathf.Abs(nextLateral) > MammothRoute.SteerLimit) lateralVel *= -0.25f; // soft bounce off the road edge
             lateral = Mathf.Clamp(nextLateral, -MammothRoute.SteerLimit, MammothRoute.SteerLimit);
 
             float driftTarget = CurrentTerrain == MammothTerrainType.Ice && clockRunning && !holdPosition
-                ? Mathf.Sin((float)clock * iceSlideFrequency + distance * 0.05f) * iceSlideAmplitude : 0f;
+                ? Mathf.Sin((float)clock * iceSlideFrequency + distance * 0.05f) * iceSlideAmplitude * slipStrength : 0f;
             iceDrift += (driftTarget - iceDrift) * (1f - Mathf.Exp(-4f * dt));
 
-            float mult = MammothRoute.SpeedMultiplier(distance);
+            // The art route has its own geometry; do not apply the old hard-coded uphill band.
+            float mult = artPath && artPath.Valid ? 1f : MammothRoute.SpeedMultiplier(distance);
             if (CurrentTerrain == MammothTerrainType.Mud) mult *= mudSpeedFactor;
+            if (CurrentTerrain == MammothTerrainType.Ice) mult *= iceSpeedFactor;
             if (clock < slowUntil) mult *= collisionSlowFactor;
             if (Sitting) mult = 0f;
             if (cfg != null && motion.Airborne(clock, cfg)) mult *= jumpForwardBoost;
@@ -268,6 +287,7 @@ namespace Mammoth
             if (moveForward && !holdPosition && clockRunning) CheckCollisions();
             UpdateReach();
             UpdateGrabWindow();
+            if (moveForward && clockRunning && acceptActions) UpdateMissedRewards();
             ApplyPose(dt);
         }
 
@@ -296,7 +316,7 @@ namespace Mammoth
             if (!float.IsNaN(demoSteer))
             {
                 speed = demoSpeed;
-                throttle = 0.3f;
+                throttle = Mathf.InverseLerp(cfg.min_speed, cfg.max_speed, demoSpeed);
                 steer = demoSteer;
                 return;
             }
@@ -359,13 +379,15 @@ namespace Mammoth
             jumpEndsAt = clock + cfg.jump_duration;
             // A clap just before take-off still counts: keep the trunk ready
             // for the whole jump.
-            if (clock - lastGrabClock < 0.45) { grabOpen = true; grabOpenUntil = Math.Max(grabOpenUntil, jumpEndsAt); }
+            if (grabOpen && clock - lastGrabClock < 0.45) grabOpenUntil = Math.Max(grabOpenUntil, jumpEndsAt);
             OnJumped?.Invoke();
         }
 
         void HandleGrab()
         {
-            if (!acceptActions) return;
+            if (!acceptActions || grabOpen) return;
+            // Counter catch-up / wrist jitter must not open an empty attempt after success.
+            if (clock - lastSuccessfulGrabClock < .6 && NearestReachable() == null) return;
             GrabAttempts++;
             LastGrabTime = Time.time;
             grabOpen = true;
@@ -386,7 +408,26 @@ namespace Mammoth
             {
                 grabOpen = false;
                 LastGrabHit = false;
-                OnEmptyGrab?.Invoke();
+                // An early/empty attempt is neutral. MISS belongs to a passed acorn only.
+            }
+        }
+
+        void EmitMiss()
+        {
+            if (clock - lastMissClock < .8) return;
+            lastMissClock = clock;
+            OnEmptyGrab?.Invoke();
+        }
+
+        void UpdateMissedRewards()
+        {
+            foreach (var r in MammothReward.Active)
+            {
+                if (!r || !r.isActiveAndEnabled || r.practice || collectedIds.Contains(r.id)) continue;
+                float gap = RouteDistance(r.transform) - distance;
+                if (gap >= 0 && gap <= 12f) approachedRewards.Add(r.id);
+                if (gap < -reachBack - 3f && approachedRewards.Contains(r.id) && missedRewards.Add(r.id))
+                    EmitMiss();
             }
         }
 
@@ -396,6 +437,7 @@ namespace Mammoth
             if (best == null) return false;
             grabOpen = false;
             LastGrabHit = true;
+            lastSuccessfulGrabClock = clock;
             grabPoseUntil = Time.time + 0.9f;
             if (!best.practice)
             {
@@ -414,11 +456,14 @@ namespace Mammoth
             bool air = cfg != null && motion.Airborne(clock, cfg);
             foreach (var o in MammothObstacle.Active)
             {
-                float dx = o.transform.position.x - EffectiveLateral;
-                float dz = o.transform.position.z - distance;
+                var anchor = o.GetComponent<MammothRouteAnchor>();
+                float dx = (anchor ? anchor.lateral : o.transform.position.x) - EffectiveLateral;
+                float dz = RouteDistance(o.transform) - distance;
                 bool touching = o.jumpOver
                     ? Mathf.Abs(dz) < o.halfDepth + bodyRadius && !air   // across the road: only a jump clears it
                     : dx * dx + dz * dz < (o.radius + bodyRadius) * (o.radius + bodyRadius);
+                if (o.jumpOver && air && Mathf.Abs(dz) <= o.halfDepth + bodyRadius && !o.hitThisPass) jumpCandidates.Add(o);
+                if (o.jumpOver && dz < -o.halfDepth - bodyRadius && jumpCandidates.Remove(o) && !o.hitThisPass && clearedObstacles.Add(o)) OnObstacleCleared?.Invoke();
                 if (o.jumpOver && !touching && dz < -o.halfDepth - bodyRadius) o.hitThisPass = true; // cleared it
                 if (!touching) { if (dz < -o.radius - 2f) o.hitThisPass = false; continue; }
                 // Continuous contact never deducts again; pass through it.
@@ -428,6 +473,7 @@ namespace Mammoth
                 sitUntil = clock + sitSeconds;
                 protectUntil = sitUntil + collisionProtectSeconds;
                 lateralVel = 0f;
+                jumpCandidates.Remove(o);
                 Collisions++;
                 Wobble(0.7f);
                 OnCollision?.Invoke();
@@ -439,6 +485,7 @@ namespace Mammoth
         bool InReach(MammothReward r, Vector3 from)
         {
             Vector3 d = r.transform.position - from;
+            if (artPath && artPath.Valid) d = Quaternion.Inverse(artPath.Heading(distance)) * d;
             return d.z >= -reachBack && d.z <= reachForward
                 && Mathf.Abs(d.x) <= reachLateral
                 && Mathf.Abs(d.y) <= reachVertical;
@@ -451,7 +498,7 @@ namespace Mammoth
             float bestDist = float.MaxValue;
             foreach (var r in MammothReward.Active)
             {
-                if (!InReach(r, from)) continue;
+                if (!r || !r.isActiveAndEnabled || (!r.practice && collectedIds.Contains(r.id)) || !InReach(r, from)) continue;
                 float d = (r.transform.position - from).sqrMagnitude;
                 if (d < bestDist) { best = r; bestDist = d; }
             }
@@ -468,8 +515,8 @@ namespace Mammoth
         void ApplyPose(float dt)
         {
             float jumpY = cfg != null ? motion.JumpOffset(clock, cfg) * worldScale : 0f;
-            float ground = MammothRoute.Height(distance);
-            transform.position = new Vector3(EffectiveLateral, ground + jumpY, distance);
+            float ground = GroundY;
+            transform.position = artPath && artPath.Valid ? artPath.Position(distance, EffectiveLateral) + Vector3.up * jumpY : new Vector3(EffectiveLateral, ground + jumpY, distance);
 
             float pitch = -Mathf.Atan(MammothRoute.Slope(distance)) * Mathf.Rad2Deg;
             float yaw = Mathf.Clamp(lateralVel * 5f, -22f, 22f);
@@ -481,7 +528,7 @@ namespace Mammoth
                 yaw += Mathf.Sin(w) * 9f + lateralVel * 3f;
                 roll = Mathf.Sin(w * 1.3f + 1f) * 6f - lateralVel * 2.5f;
             }
-            transform.rotation = Quaternion.Euler(pitch, yaw, roll);
+            transform.rotation = artPath && artPath.Valid ? artPath.Heading(distance) * Quaternion.Euler(0, yaw, roll) : Quaternion.Euler(pitch, yaw, roll);
 
             if (squirrel != null)
             {

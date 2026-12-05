@@ -20,6 +20,13 @@ namespace Mammoth
         public float smoothing = 6f;
 
         float celebrateAngle;
+        public bool CelebrationSettled { get; private set; }
+        public void BeginCelebration()
+        {
+            celebrateAngle = 0f;
+            CelebrationSettled = false;
+            mode = MammothCameraMode.Celebrate;
+        }
 
         void Start()
         {
@@ -37,6 +44,28 @@ namespace Mammoth
 
         void Compute(out Vector3 pos, out Vector3 look)
         {
+            if (controller != null && controller.artPath != null && controller.artPath.Valid)
+            {
+                var path = controller.artPath; float d = controller.Distance;
+                var center = path.Position(d, controller.EffectiveLateral * lateralFollow);
+                var heading = path.Heading(d);
+                if (mode == MammothCameraMode.Celebrate) {
+                    celebrateAngle = Mathf.MoveTowards(celebrateAngle, 180f, Time.deltaTime * 75f);
+                    pos = center + heading * (Quaternion.Euler(0, celebrateAngle, 0) * new Vector3(0, 4, -8));
+                    look = center + Vector3.up * 1.6f;
+                } else if (mode == MammothCameraMode.Showcase) {
+                    pos = center + heading * new Vector3(-5.2f, 3.8f, -6.5f);
+                    look = center + heading * new Vector3(.6f, 1.8f, 2);
+                } else if (mode == MammothCameraMode.Front) {
+                    pos = path.Position(d + 8) + Vector3.up * 3.5f;
+                    look = center + Vector3.up * 1.6f;
+                } else {
+                    celebrateAngle = 0;
+                    pos = d > 9 ? path.Position(d - 8, controller.EffectiveLateral * lateralFollow) + Vector3.up * 5.2f : center + heading * new Vector3(0, 5.2f, -8.5f);
+                    look = path.Position(d + 6, controller.EffectiveLateral * lateralFollow) + Vector3.up * 1.4f;
+                }
+                return;
+            }
             Vector3 p = target.position;
             float ground = controller != null ? controller.GroundY : p.y;
             switch (mode)
@@ -49,7 +78,7 @@ namespace Mammoth
                     // Swing round to a side view: the raised trunk and the
                     // squirrel read clearly, with the campfire, tent and
                     // neighbours on the far side of the road behind them.
-                    celebrateAngle = Mathf.MoveTowards(celebrateAngle, 100f, Time.deltaTime * 30f);
+                    celebrateAngle = Mathf.MoveTowards(celebrateAngle, 180f, Time.deltaTime * 75f);
                     var dir = Quaternion.Euler(0f, celebrateAngle, 0f) * new Vector3(0f, 0f, -6.5f);
                     pos = new Vector3(p.x, ground + 2.6f, p.z) + dir;
                     look = new Vector3(p.x, ground + 1.6f, p.z);
@@ -96,6 +125,8 @@ namespace Mammoth
         void LateUpdate()
         {
             if (target == null) return;
+            if (mode != MammothCameraMode.Celebrate) CelebrationSettled = false;
+            if (mode == MammothCameraMode.Celebrate && CelebrationSettled) return;
             Compute(out var goal, out var look);
             // A big jump (new run, preview, restart) snaps instead of gliding
             // through the mountain on the way.
@@ -105,6 +136,13 @@ namespace Mammoth
             KeepOutOfIcebergs();
             var want = Quaternion.LookRotation(look - transform.position);
             transform.rotation = Quaternion.Slerp(transform.rotation, want, k);
+            if (mode == MammothCameraMode.Celebrate && celebrateAngle >= 180f &&
+                Vector3.Distance(transform.position, goal) < .025f &&
+                Quaternion.Angle(transform.rotation, want) < .3f)
+            {
+                transform.SetPositionAndRotation(goal, Quaternion.LookRotation(look - goal));
+                CelebrationSettled = true;
+            }
         }
     }
 }

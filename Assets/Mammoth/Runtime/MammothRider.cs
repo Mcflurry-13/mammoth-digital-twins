@@ -81,6 +81,8 @@ namespace Mammoth
         void ShowCatch(MammothReward r)
         {
             if (r == null) return;
+            var flow = FindFirstObjectByType<MammothGameFlow>();
+            if (flow != null && flow.useDesignedUI) return; // The shared 3D UI presentation owns this catch.
             if (trophy != null) Destroy(trophy.gameObject);
             var copy = Instantiate(r.gameObject, r.transform.position, r.transform.rotation, transform);
             var reward = copy.GetComponent<MammothReward>();

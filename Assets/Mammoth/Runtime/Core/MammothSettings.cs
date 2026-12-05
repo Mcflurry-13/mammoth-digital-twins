@@ -24,9 +24,9 @@ namespace Mammoth
         public float lane_time = 0.25f;
         public float jump_hand_trigger = 0.8f;
         public float jump_hand_reset = -0.15f;
-        public float clap_close = 0.35f;
-        public float clap_open = 0.9f;
-        public float clap_cooldown = 0.35f;
+        public float clap_close = 0.5f;
+        public float clap_open = 0.7f;
+        public float clap_cooldown = 0.2f;
         public float jump_duration = 0.75f;
         public float jump_height = 1.5f;
 

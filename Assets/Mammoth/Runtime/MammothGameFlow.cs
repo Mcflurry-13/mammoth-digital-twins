@@ -19,7 +19,7 @@ namespace Mammoth
     /// The camera is not started on the home screen, only when setup begins.
     /// IMGUI only, so no Canvas/UI package is needed.
     /// </summary>
-    public class MammothGameFlow : MonoBehaviour
+    public partial class MammothGameFlow : MonoBehaviour
     {
         public MammothStateReceiver receiver;
         public MammothPoseEngine poseEngine;
@@ -61,6 +61,7 @@ namespace Mammoth
         bool trackingPause;
         float trackingOkSince = -1f;
         float endingStart;
+        float endingSettledAt = -1f;
 
         // Per-role recognition flashes shown above the camera preview columns
         // (0 speed, 1 direction, 2 jump + trunk), straight from the tracker so
@@ -139,9 +140,12 @@ namespace Mammoth
             if (controller != null)
             {
                 controller.OnCollected += HandleCollected;
+                controller.OnJumped += ClearJumpCueOnJump;
                 controller.OnEmptyGrab += HandleEmptyGrab;
                 controller.OnCollision += HandleCollision;
+                controller.OnObstacleCleared += HandleObstacleCleared;
             }
+            InitializeGameAudio();
             EnterHome();
         }
 
@@ -150,6 +154,9 @@ namespace Mammoth
 
         void OnDestroy()
         {
+            DisposeGameAudio();
+            DisposeAcornPresentation();
+            DisposeHudSurfaces();
             if (receiver != null)
             {
                 receiver.Tracker.OnJump -= FlashJump;
@@ -157,12 +164,15 @@ namespace Mammoth
             }
             if (controller == null) return;
             controller.OnCollected -= HandleCollected;
+            controller.OnJumped -= ClearJumpCueOnJump;
             controller.OnEmptyGrab -= HandleEmptyGrab;
             controller.OnCollision -= HandleCollision;
+            controller.OnObstacleCleared -= HandleObstacleCleared;
         }
 
         void HandleCollision()
         {
+            if (State == MammothFlowState.Playing) SetDesignedFeedback("hit");
             if (State == MammothFlowState.Playing) AddToast("Bump! Back on your feet...", Warn, 1.4f);
         }
 
@@ -200,6 +210,7 @@ namespace Mammoth
         // A short self-playing scene before the rules: the squirrel yanks the
         // left lock and the mammoth swerves left, then right, then jumps, with
         // a caption for each beat, so everyone sees how the team steers.
+        public float introRouteStart = 0f;
         float introStart;
         MammothRider introRider;
         static readonly (float t, string title, string sub, int dir)[] IntroBeats =
@@ -217,7 +228,7 @@ namespace Mammoth
             State = MammothFlowState.Intro;
             introStart = Time.unscaledTime;
             introJumped = false;
-            if (controller != null) { controller.ResetRun(); controller.Recenter(); }
+            if (controller != null) { controller.ResetRun(); controller.Recenter(); controller.DebugJumpTo(introRouteStart); controller.demoSpeed = 1.2f; controller.demoSteer = 0f; }
             SetControl(true, true, false);
             SetCamera(MammothCameraMode.Front);
             if (followCamera != null) followCamera.Snap();
@@ -232,12 +243,9 @@ namespace Mammoth
         void UpdateIntro()
         {
             float t = Time.unscaledTime - introStart;
-            float steer = 0f;
-            if (t > 1.8f && t < 3.6f) steer = -1f;
-            else if (t > 3.6f && t < 4.1f) steer = 0f;
-            else if (t > 4.1f && t < 6.1f) steer = 1f;
-            // keep the demo on the road: drift back to centre before the jump
-            if (t > 6.1f && controller != null) steer = Mathf.Clamp(-controller.Lateral * 0.6f, -0.6f, 0.6f);
+            // Ease to a deliberate lane, then settle before the next action.
+            float target = t < 1.8f ? 0f : t < 3.9f ? -1.3f : t < 6.1f ? 1.3f : 0f;
+            float steer = controller != null ? Mathf.Clamp((target-controller.Lateral)*.65f,-.65f,.65f) : 0f;
             if (controller != null)
             {
                 // ease in and out so the swerve reads as a deliberate yank
@@ -451,10 +459,11 @@ namespace Mammoth
             countdownIsResume = resume;
             countdownStart = Time.unscaledTime;
             State = MammothFlowState.Countdown;
+            StartCountdownAudio();
             if (!resume && controller != null) controller.ResetRun();
-            if (!resume) runRecorded = false;
+            if (!resume) { completedJumpCues.Clear(); activeJumpCue=null; runRecorded = false; nearCampShown = false; nearCampAt = -100f; designedFeedback = null; }
             // Doc: during countdown, do not move, score or queue jumps and grabs.
-            SetControl(false, false, false, clock: !resume ? true : false);
+            SetControl(false, false, false, clock: false);
             SetCamera(MammothCameraMode.Follow);
         }
 
@@ -478,6 +487,7 @@ namespace Mammoth
         {
             State = MammothFlowState.Ending;
             endingStart = Time.unscaledTime;
+            endingSettledAt = -1f;
             RecordRun();
             SetControl(false, false, false);
             if (controller != null)
@@ -486,6 +496,7 @@ namespace Mammoth
                 controller.Wobble(1.2f);
             }
             SetCamera(MammothCameraMode.Celebrate);
+            if (followCamera != null) followCamera.BeginCelebration();
         }
 
         /// <summary>Editor-only UI check: jump straight to a screen while playing.
@@ -518,6 +529,7 @@ namespace Mammoth
         void Update()
         {
             if (MammothKeys.Down(KeyCode.F1) && debugHud != null) debugHud.show = !debugHud.show;
+            UpdateGameAudio();
             UpdateRecognitionFlashes();
             if (browserMode && receiver != null && receiver.FrameVersion != browserFrameVersion)
             {
@@ -540,10 +552,15 @@ namespace Mammoth
                 case MammothFlowState.Intro: UpdateIntro(); break;
                 case MammothFlowState.Paused: UpdatePaused(); break;
                 case MammothFlowState.Ending:
-                    if (Time.unscaledTime - endingStart > 8.5f) State = MammothFlowState.Results;
+                    if (followCamera == null || followCamera.CelebrationSettled)
+                    {
+                        if (endingSettledAt < 0f) endingSettledAt = Time.unscaledTime;
+                        if (Time.unscaledTime - endingSettledAt >= .35f) State = MammothFlowState.Results;
+                    }
                     break;
             }
             toasts.RemoveAll(t => Time.unscaledTime > t.until);
+            UpdateDesignedUI();
         }
 
         bool TrackingOk => keyboardMode || (receiver != null && receiver.ControlAllowed);
@@ -635,6 +652,8 @@ namespace Mammoth
 
         void HandleCollected(MammothReward r)
         {
+            if (useDesignedUI) EnsureAcornPresentation(r.gameObject);
+            SetDesignedFeedback("caught");
             if (r.practice)
             {
                 AddToast("Got it!", Mint, 1.3f);
@@ -650,6 +669,7 @@ namespace Mammoth
 
         void HandleEmptyGrab()
         {
+            if (State == MammothFlowState.Playing || State == MammothFlowState.Tutorial || State == MammothFlowState.Practice) SetDesignedFeedback("miss");
             if (State == MammothFlowState.Playing || State == MammothFlowState.Tutorial || State == MammothFlowState.Practice)
                 AddToast("Almost. Get a little closer.", Butter, 1.4f);
         }
@@ -659,7 +679,7 @@ namespace Mammoth
             DestroyPracticeAcorn();
             if (practiceAcornTemplate == null || controller == null || controller.grabOrigin == null) return;
             Vector3 p = controller.grabOrigin.position + new Vector3(0f, 0f, 0.55f);
-            p.x = controller.Lateral;
+            if (controller.artPath == null) p.x = controller.Lateral;
             p.y = controller.GroundY + 1.1f + (high ? 1.4f : 0f);
             practiceAcorn = Instantiate(practiceAcornTemplate, p, Quaternion.identity);
             practiceAcorn.name = high ? "Practice Acorn (high)" : "Practice Acorn";
@@ -687,7 +707,7 @@ namespace Mammoth
         void EnsureStyles()
         {
             if (panelStyle != null) return;
-            font = PickFont();
+            font = Resources.Load<Font>("DesignedUI/NunitoExtraBold") ?? PickFont();
             roundTex = MakeRounded(64, 22);
             badgeTex = MakeRounded(32, 10);
             badgeStyle = new GUIStyle { normal = { background = badgeTex }, border = new RectOffset(11, 11, 11, 11) };
@@ -796,7 +816,7 @@ namespace Mammoth
             view = new Vector2(Screen.width / uiScale, 720f);
             GUI.matrix = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(uiScale, uiScale, 1f));
 
-            switch (State)
+            if (!useDesignedUI || !DrawDesignedUI()) switch (State)
             {
                 case MammothFlowState.Home: DrawHome(); break;
                 case MammothFlowState.Intro: DrawIntro(); break;
@@ -812,10 +832,11 @@ namespace Mammoth
                 case MammothFlowState.Ending: DrawEnding(); break;
                 case MammothFlowState.Results: DrawResults(); break;
             }
-            bool previewHere = State == MammothFlowState.Home || State == MammothFlowState.Tutorial || State == MammothFlowState.Practice
+            bool previewHere = State == MammothFlowState.Tutorial || State == MammothFlowState.Practice
                 || State == MammothFlowState.Ready || State == MammothFlowState.Countdown || State == MammothFlowState.Playing || State == MammothFlowState.Paused;
-            if (previewHere && !keyboardMode) DrawCameraPreview();
-            if (State == MammothFlowState.Playing || State == MammothFlowState.Tutorial || State == MammothFlowState.Practice || State == MammothFlowState.Setup) DrawToasts();
+            if (previewHere) { if(useDesignedUI) DrawDesignedTrackingPreview(); else if(!keyboardMode) DrawCameraPreview(); }
+            if (useDesignedUI) DesignedMotionFeedback();
+            else if (State == MammothFlowState.Playing || State == MammothFlowState.Tutorial || State == MammothFlowState.Practice || State == MammothFlowState.Setup) DrawToasts();
             GUI.matrix = Matrix4x4.identity;
         }
 
@@ -1003,7 +1024,7 @@ namespace Mammoth
                 "•  Steer around icebergs: a bump sits the mammoth down and costs time.\n" +
                 "•  Clap when an acorn swells near the trunk to collect it.\n" +
                 "•  High acorns need a jump first, then a clap in the air.\n" +
-                "•  <b>Fastest team to camp tops the ranking.</b>";
+                "•  <b>Most acorns wins; faster time breaks ties.</b>";
             Label(new Rect(card.x + 90f, card.y + 340f, w - 180f, 140f), rules, labelStyle.WithSize(18));
 
             if (rulesLeadToSetup)
@@ -1477,37 +1498,48 @@ namespace Mammoth
             GUI.color = old;
         }
 
-        /// <summary>"JUMP" tag floating above every high acorn ahead, so players
-        /// know which ones need a jump before the clap.</summary>
+        Transform activeJumpCue;
+        float jumpCueStarted;
+        readonly System.Collections.Generic.HashSet<Transform> completedJumpCues = new System.Collections.Generic.HashSet<Transform>();
+
+        public static bool JumpCueInWindow(float distance, float speed, bool airborne, bool reachable)
+        {
+            if (airborne || reachable || speed < .1f) return false;
+            // Short reaction lead plus the mammoth's front clearance. Never tag distant targets.
+            return distance > 1.5f && distance <= Mathf.Clamp(speed * .45f + 1.4f, 2.5f, 8f);
+        }
+        void ClearJumpCueOnJump()
+        { if(activeJumpCue) completedJumpCues.Add(activeJumpCue); }
+
+        // One nearby action at a time. A low acorn takes priority over a farther jump.
         void DrawHighAcornTags()
         {
             var cam = Camera.main;
-            if (cam == null || controller == null) return;
-            if (State == MammothFlowState.Countdown || Time.unscaledTime - goStart < 0.9f) return;
-            // Only the next high acorn ahead, so tags never pile up on each other.
-            // The nearest thing ahead that needs a jump: a high acorn or a log.
-            Transform next = null;
-            float best = float.MaxValue, lift = 0.7f;
-            foreach (var r in MammothReward.Active)
-            {
-                if (!r.high || r.practice) continue;
-                float d = r.transform.position.z - controller.Distance;
-                if (d > -0.5f && d < 34f && d < best) { best = d; next = r.transform; lift = 0.7f; }
+            if (cam == null || controller == null || State != MammothFlowState.Playing) return;
+            if (Time.unscaledTime - goStart < .9f) return;
+            Transform next = null; bool needsJump=false, reachable=false, highAcorn=false;
+            float best=float.MaxValue,lift=.7f;
+            foreach(var r in MammothReward.Active) {
+                if(r.practice)continue;
+                if(r.reachable)return; // The immediate action is clap, not jump.
+                float d=controller.RouteDistance(r.transform)-controller.Distance;
+                if(d>0 && d<best){best=d;next=r.transform;needsJump=r.high;highAcorn=r.high;reachable=r.reachable;lift=.7f;}
             }
-            foreach (var o in MammothObstacle.Active)
-            {
-                if (!o.jumpOver) continue;
-                float d = o.transform.position.z - controller.Distance;
-                if (d > 0.5f && d < 34f && d < best) { best = d; next = o.transform; lift = 1.4f; }
+            foreach(var o in MammothObstacle.Active) {
+                if(!o.jumpOver)continue;
+                float d=controller.RouteDistance(o.transform)-controller.Distance;
+                if(d>.5f && d<best){best=d;next=o.transform;needsJump=true;highAcorn=false;reachable=false;lift=1.4f;}
             }
-            if (next == null) return;
+            if(!next || !needsJump || completedJumpCues.Contains(next) || !JumpCueInWindow(best,controller.ActualSpeed,controller.Airborne,reachable))return;
+            if(activeJumpCue!=next){activeJumpCue=next;jumpCueStarted=Time.unscaledTime;}
+            if(Time.unscaledTime-jumpCueStarted>.8f){completedJumpCues.Add(next);return;}
             Vector3 sp = cam.WorldToScreenPoint(next.position + Vector3.up * lift);
             if (sp.z <= 0f) return;
             float gx = sp.x / uiScale, gy = (Screen.height - sp.y) / uiScale;
-            float sc = Mathf.Lerp(0.75f, 1.05f, Mathf.InverseLerp(34f, 6f, best));
-            float a = Mathf.Clamp01(Mathf.InverseLerp(34f, 28f, best));
+            float sc = Mathf.Lerp(0.75f, 1.05f, Mathf.InverseLerp(8f, 2f, best));
+            float a = 1f;
             float bob = Mathf.Sin(Time.unscaledTime * 4f) * 3f;
-            float w = 70f * sc, h = 26f * sc;
+            float w = (highAcorn ? 190f : 90f) * sc, h = (highAcorn ? 38f : 30f) * sc;
             var rect = new Rect(gx - w * 0.5f, gy - h - 12f * sc + bob, w, h);
             var old = GUI.color;
             // pointer: a short stem and a dot down to the acorn
@@ -1521,7 +1553,11 @@ namespace Mammoth
             GUI.color = new Color(Sky.r, Sky.g, Sky.b, a);
             Pill(rect);
             GUI.color = old;
-            Label(rect, "JUMP", centerStyle.WithSize(Mathf.RoundToInt(14 * sc)).Bold(), new Color(1f, 1f, 1f, a));
+            if (highAcorn)
+            {
+                GUI.color = Hex("#655282"); Pill(rect); GUI.color = old;
+            }
+            Label(rect, highAcorn ? "JUMP + CLAP" : "JUMP", centerStyle.WithSize(Mathf.RoundToInt((highAcorn ? 19 : 16) * sc)).Bold(), highAcorn ? Hex("#FFF3C3") : Color.white);
         }
 
         string HighAcornPrompt(float z)
@@ -1575,19 +1611,10 @@ namespace Mammoth
         // ---------------- Ending / results ----------------
         void DrawEnding()
         {
-            float t = Time.unscaledTime - endingStart;
-            int acorns = controller != null ? controller.Acorns : 0;
-            string line = acorns > 0 ? "We brought our food to a new home." : "Everyone arrived safely. Next time, let's bring more food.";
-            float a1 = Mathf.Clamp01((t - 1f) / 0.8f);
-            float a2 = Mathf.Clamp01((t - 4.2f) / 0.8f);
-            var pr = new Rect(CenterX(820f), view.y - 210f, 820f, 140f);
-            Panel(pr, new Color(Cream.r, Cream.g, Cream.b, 0.94f * Mathf.Max(a1, 0.001f)));
-            Label(new Rect(pr.x, pr.y + 22f, pr.width, 44f), line, titleStyle.WithSize(30), new Color(Acorn.r, Acorn.g, Acorn.b, a1));
-            Label(new Rect(pr.x, pr.y + 80f, pr.width, 36f), "When a home changes, more than one life is affected.", centerStyle.WithSize(20), new Color(InkSoft.r, InkSoft.g, InkSoft.b, a2));
-            if (t > 2f && Button(new Rect(view.x - 160f, view.y - 66f, 136f, 44f), "Skip", Lilac)) State = MammothFlowState.Results;
+            // Let the camera finish its move before showing the results board.
         }
 
-        // ---------------- Time ranking (kept on this computer) ----------------
+        // ---------------- Acorn ranking (kept on this computer) ----------------
         const string RankKey = "mammoth.besttimes.v1";
         const int RankKeep = 5;
         readonly List<Vector2> ranking = new List<Vector2>(); // x = seconds, y = acorns
@@ -1610,10 +1637,13 @@ namespace Mammoth
                 if (f.Length == 2 && float.TryParse(f[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float t) && int.TryParse(f[1], out int a))
                     ranking.Add(new Vector2(t, a));
             }
+            ranking.Sort(CompareRuns);
         }
 
-        /// <summary>Adds the finished run to the best-times list (fastest first,
-        /// more acorns wins a tie) and remembers where it landed.</summary>
+        public static int CompareRuns(Vector2 a, Vector2 b)
+        { int count = b.y.CompareTo(a.y); return count != 0 ? count : a.x.CompareTo(b.x); }
+
+        /// <summary>Most acorns first; faster time breaks equal-acorn ties.</summary>
         void RecordRun()
         {
             if (runRecorded || controller == null) return;
@@ -1623,7 +1653,7 @@ namespace Mammoth
             float time = controller.RunTime;
             if (time < 5f) return; // editor previews jump straight here
             var entry = new Vector2(time, controller.Acorns);
-            int at = ranking.FindIndex(e => time < e.x || (Mathf.Approximately(time, e.x) && entry.y > e.y));
+            int at = ranking.FindIndex(e => CompareRuns(entry, e) < 0);
             if (at < 0) at = ranking.Count;
             ranking.Insert(at, entry);
             if (ranking.Count > RankKeep) ranking.RemoveRange(RankKeep, ranking.Count - RankKeep);
@@ -1631,8 +1661,7 @@ namespace Mammoth
             var sb = new System.Text.StringBuilder();
             foreach (var e in ranking)
                 sb.Append(e.x.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)).Append('|').Append((int)e.y).Append(';');
-            PlayerPrefs.SetString(RankKey, sb.ToString());
-            PlayerPrefs.Save();
+            if (!suppressRecordPersistence) { PlayerPrefs.SetString(RankKey, sb.ToString()); PlayerPrefs.Save(); }
         }
 
         void DrawResults()
@@ -1645,9 +1674,9 @@ namespace Mammoth
             int hits = controller != null ? controller.Collisions : 0;
             float time = controller != null ? controller.RunTime : 0f;
 
-            // The time is the headline: it decides the rank.
+            // Acorn count decides rank; time breaks ties.
             Label(new Rect(card.x, card.y + 74f, w, 64f), FormatTime(time), titleStyle.WithSize(56), Ink);
-            string rankLine = lastRank == 0 ? "New best time!" : lastRank > 0 ? "Rank #" + (lastRank + 1) + " on this computer" : "Not in the top " + RankKeep + " yet";
+            string rankLine = lastRank == 0 ? "New best haul!" : lastRank > 0 ? "Rank #" + (lastRank + 1) + " on this computer" : "Not in the top " + RankKeep + " yet";
             var badge = new Rect(card.x + w * 0.5f - 150f, card.y + 142f, 300f, 34f);
             Panel(badge, lastRank == 0 ? Butter : new Color(0.9f, 0.88f, 0.92f), false);
             Label(badge, rankLine, centerStyle.WithSize(17).Bold(), Ink);
