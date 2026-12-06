@@ -328,7 +328,7 @@ namespace Mammoth
         {
             if (receiver == null) return;
             if (controller != null) controller.useKeyboard = false;
-            var want = browserMode ? MammothSourceMode.Listen : MammothSourceMode.InUnityCamera;
+            var want = browserMode ? MammothSourceMode.Listen : MammothSourceMode.MediaPipeCamera;
             if (receiver.mode != want)
             {
                 receiver.enabled = false;

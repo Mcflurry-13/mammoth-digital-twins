@@ -61,4 +61,7 @@ Assets/_Recovery.meta
 /Assets/LocalReview/SunsetDescent/DownstreamMesh930.asset
 /Assets/Mammoth/Generated/Adventure Grass Ground.asset
 /Assets/Mammoth/Generated/Adventure Snow Ground.asset
-/Assets/Mammoth/Models/yolov8n-pose.onnx
+
+# Local MediaPipe model / environment
+/Tracking/*.task
+/Tracking/.cache/

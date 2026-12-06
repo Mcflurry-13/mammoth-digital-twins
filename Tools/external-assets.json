@@ -51,11 +51,6 @@
       "path": "Assets/Mammoth/Generated/Adventure Snow Ground.asset",
       "sha256": "b40df77fd93656c74b50bf50d0e833d87a83aff241645dd79770e0b365ef8cfc",
       "bytes": 1559224
-    },
-    {
-      "path": "Assets/Mammoth/Models/yolov8n-pose.onnx",
-      "sha256": "cac75fc6a35ad54dcf859495e0420aed14f0fe713911fb484f6d9dd19f233c28",
-      "bytes": 13288690
     }
   ]
 }

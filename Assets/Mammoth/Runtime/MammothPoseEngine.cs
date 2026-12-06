@@ -1,29 +1,21 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using UnityEngine;
-using Unity.InferenceEngine;
+using UnityEngine.Networking;
 
 namespace Mammoth
 {
-    /// <summary>
-    /// One detected person's keypoints for the current frame, already mirrored
-    /// (x = 1 - rawX) and normalized to 0..1, in the same convention
-    /// Web/mammoth-mapping.js uses for MediaPipe landmarks. Keypoint order
-    /// matches YOLOv8-pose's COCO layout:
-    /// 0 nose, 5 left shoulder, 6 right shoulder, 9 left wrist, 10 right wrist
-    /// (the only five this game ever reads — see KpNose/KpLShoulder/etc below).
-    /// </summary>
+    // MediaPipe points are adapted to the existing 17-point overlay layout.
+    // This is an index conversion only; recognition is exclusively MediaPipe.
     struct PoseDetection
     {
-        public float score;
-        public float cx, cy, w, h; // normalized box, mirrored x
-        public float[] kpX, kpY, kpConf; // length 17, mirrored x
+        public float[] kpX, kpY, kpConf;
     }
 
-    /// <summary>One zone's (left/center/right) derived signal for this frame,
-    /// mirroring the shape of Web/mammoth-mapping.js's observe() per-zone value.
-    /// A null entry means "nobody usably tracked in this zone right now"
-    /// (nobody there, more than one person there, or tracking too unreliable).</summary>
     public struct ZoneObservation
     {
         public float height;
@@ -37,225 +29,168 @@ namespace Mammoth
     }
 
     /// <summary>
-    /// Captures the Mac's webcam directly in Unity and runs a YOLOv8n-pose
-    /// model (Assets/Mammoth/Models/yolov8n-pose.onnx, exported at a fixed
-    /// 256x256 input, no built-in NMS) through Sentis/Inference Engine each
-    /// frame, so gesture recognition no longer needs a separate browser page.
-    ///
-    /// This intentionally mirrors Web/mammoth-mapping.js's observe() function
-    /// as closely as possible, just reading YOLO's 17 COCO keypoints (nose=0,
-    /// left/right shoulder=5/6, left/right wrist=9/10) instead of MediaPipe's
-    /// 33 BlazePose landmarks (nose=0, shoulders=11/12, wrists=15/16) — the
-    /// zone-bucketing and per-zone math are otherwise identical.
+    /// MediaPipe Pose Landmarker runs in the project's local Python bridge.
+    /// Unity keeps the existing gameplay mapping and preview. The bridge starts
+    /// only when camera setup is entered, binds loopback, and ends with this component.
     /// </summary>
     public class MammothPoseEngine : MonoBehaviour
     {
-        public ModelAsset modelAsset;
-        [Tooltip("Index into WebCamTexture.devices. -1 picks the first available camera.")]
-        public int cameraDeviceIndex = -1;
-        public int inputSize = 256;
-        [Tooltip("Box/person confidence threshold, separate from the per-keypoint " +
-            "confidence threshold in settings.json (cfg.confidence).")]
-        public float detectionConfidence = 0.3f;
-        [Tooltip("Boxes with IoU above this are treated as the same person when " +
-            "picking the top 3 detections.")]
-        public float nmsIou = 0.5f;
-        public int maxPeople = 3;
-
+        public int cameraDeviceIndex = 0;
+        public bool autoStartBridge = true;
+        [Tooltip("Optional path to this project's .venv Python. Empty uses the default project .venv.")]
+        public string pythonExecutable = "";
+        public int bridgePort = 8766;
+        public string bridgeToken = "";
         const int KpNose = 0, KpLShoulder = 5, KpRShoulder = 6, KpLWrist = 9, KpRWrist = 10;
         const int NumKeypoints = 17;
-
-        WebCamTexture webCam;
-        Model runtimeModel;
-        Worker worker;
-        Tensor<float> inputTensor;
+        static readonly int[] MediaPipeIndices = { 0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28 };
+        [Serializable] public class Person { public float[] x, y, confidence; }
+        [Serializable] public class Packet
+        {
+            public string service, status, jpegBase64;
+            public long frameId;
+            public bool running;
+            public float ageSeconds;
+            public Person[] people;
+        }
         readonly List<PoseDetection> detections = new List<PoseDetection>();
-        readonly ZoneObservation?[] lastZones = new ZoneObservation?[3];
+        Texture2D preview;
+        System.Diagnostics.Process bridge;
+        long lastFrame = -1;
+        float lastFresh = -100;
+        bool frameRunning;
+        public bool CameraReady => frameRunning && preview != null && Time.unscaledTime - lastFresh < .5f;
+        public int PersonCount => CameraReady ? detections.Count : 0;
+        public Texture CameraTexture => CameraReady ? preview : null;
+        public bool CameraVerticallyMirrored => false;
+        public string Status { get; private set; } = "MediaPipe camera off";
 
-        public bool CameraReady => webCam != null && webCam.width > 16;
-
-        /// <summary>People found in the latest frame (for the skeleton overlay).</summary>
-        public int PersonCount => detections.Count;
-
-        /// <summary>Copies one person's 17 COCO keypoints, normalized and
-        /// mirrored like the preview (x 0 = left of the shown image, y 0 = top).</summary>
         public bool GetPerson(int i, Vector2[] pts, float[] conf)
         {
-            if (i < 0 || i >= detections.Count) return false;
+            if (!CameraReady || i < 0 || i >= detections.Count) return false;
             var d = detections[i];
-            for (int k = 0; k < NumKeypoints && k < pts.Length; k++)
-            {
-                pts[k] = new Vector2(d.kpX[k], d.kpY[k]);
-                conf[k] = d.kpConf[k];
-            }
+            for (int k = 0; k < NumKeypoints && k < pts.Length && k < conf.Length; k++)
+            { pts[k] = new Vector2(d.kpX[k], d.kpY[k]); conf[k] = d.kpConf[k]; }
             return true;
         }
-        /// <summary>Live camera image for setup screens (not mirrored; draw it flipped horizontally).</summary>
-        public Texture CameraTexture => webCam;
-        public bool CameraVerticallyMirrored => webCam != null && webCam.videoVerticallyMirrored;
-        public string Status { get; private set; } = "starting camera...";
 
         void OnEnable()
         {
-            if (modelAsset != null)
-            {
-                runtimeModel = ModelLoader.Load(modelAsset);
-                worker = new Worker(runtimeModel, BackendType.GPUCompute);
-            }
-            else
-            {
-                Status = "no model assigned";
-                Debug.LogError("[Mammoth] MammothPoseEngine has no modelAsset assigned.");
-            }
+            lastFrame = -1; lastFresh = -100; frameRunning = false; detections.Clear();
+            Status = "Starting MediaPipe...";
+            if (autoStartBridge && !LaunchBridge()) return;
+            StartCoroutine(PollBridge());
+        }
 
-            // Just calling WebCamTexture.Play() does not reliably trigger macOS's
-            // camera permission dialog for the Unity Editor process — it can sit
-            // forever in "waiting for camera permission" with no system prompt
-            // ever appearing. Application.RequestUserAuthorization is the
-            // documented, reliable way to actually raise that prompt (or confirm
-            // the app already has/lacks permission) before we touch the camera.
-            StartCoroutine(RequestPermissionThenStartCamera());
+        bool LaunchBridge()
+        {
+            string root = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string script = Path.Combine(root, "Tracking", "pose_bridge.py");
+            string python = string.IsNullOrEmpty(pythonExecutable)
+                ? Path.Combine(root, ".venv", Application.platform == RuntimePlatform.WindowsEditor || Application.platform == RuntimePlatform.WindowsPlayer ? "Scripts/python.exe" : "bin/python")
+                : pythonExecutable;
+            if (!File.Exists(script) || !File.Exists(python))
+            {
+                Status = "MediaPipe setup required: run python3 Tools/setup_mediapipe.py";
+                Debug.LogWarning("[Mammoth] " + Status); return false;
+            }
+            try
+            {
+                // Reserve an available port for this play session (no conflicts with old projects).
+                var socket = new TcpListener(IPAddress.Loopback, 0); socket.Start();
+                bridgePort = ((IPEndPoint)socket.LocalEndpoint).Port; socket.Stop();
+                bridgeToken = Guid.NewGuid().ToString("N");
+                var start = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = python,
+                    Arguments = "\"" + script + "\" --port " + bridgePort + " --camera " + Mathf.Max(0, cameraDeviceIndex)
+                        + " --parent " + System.Diagnostics.Process.GetCurrentProcess().Id + " --token " + bridgeToken,
+                    WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
+                };
+                start.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
+                bridge = System.Diagnostics.Process.Start(start);
+                return bridge != null;
+            }
+            catch (Exception e) { Status = "Could not start MediaPipe: " + e.Message; return false; }
         }
 
         void OnDisable()
         {
-            if (webCam != null && webCam.isPlaying) webCam.Stop();
-            worker?.Dispose();
-            worker = null;
-            inputTensor?.Dispose();
-            inputTensor = null;
-        }
-
-        IEnumerator RequestPermissionThenStartCamera()
-        {
-            Status = "requesting camera permission...";
-            yield return Application.RequestUserAuthorization(UserAuthorization.WebCam);
-
-            if (!Application.HasUserAuthorization(UserAuthorization.WebCam))
+            StopAllCoroutines();
+            frameRunning = false; detections.Clear();
+            if (bridge != null)
             {
-                Status = "camera permission denied - check System Settings > Privacy & Security > Camera, allow Unity, then press Play again";
-                Debug.LogError("[Mammoth] " + Status);
-                yield break;
+                try { if (!bridge.HasExited) bridge.Kill(); } catch (Exception) { }
+                bridge.Dispose(); bridge = null;
             }
-
-            StartCamera();
+            if (preview != null) Destroy(preview);
+            preview = null; Status = "MediaPipe camera off";
         }
 
-        void StartCamera()
+        IEnumerator PollBridge()
         {
-            var devices = WebCamTexture.devices;
-            if (devices.Length == 0)
+            while (enabled)
             {
-                Status = "no camera found on this Mac";
-                Debug.LogError("[Mammoth] " + Status);
-                return;
+                using (var request = UnityWebRequest.Get("http://127.0.0.1:" + bridgePort + "/pose"))
+                {
+                    request.SetRequestHeader("X-CoLex-Token", bridgeToken);
+                    request.timeout = 2;
+                    yield return request.SendWebRequest();
+                    if (request.result == UnityWebRequest.Result.Success)
+                    {
+                        try { AcceptPacket(JsonUtility.FromJson<Packet>(request.downloadHandler.text)); }
+                        catch (Exception e) { frameRunning = false; detections.Clear(); Status = "Invalid MediaPipe frame: " + e.Message; }
+                    }
+                    else
+                    {
+                        frameRunning = false; detections.Clear();
+                        Status = "Waiting for MediaPipe. Check Python camera access / setup.";
+                    }
+                }
+                yield return new WaitForSecondsRealtime(.02f);
             }
-            int idx = (cameraDeviceIndex >= 0 && cameraDeviceIndex < devices.Length) ? cameraDeviceIndex : 0;
-            webCam = new WebCamTexture(devices[idx].name, 960, 720, 30);
-            webCam.Play();
-            Status = "starting camera feed...";
         }
 
-        /// <summary>
-        /// Runs one inference step (if the camera has a fresh frame) and returns
-        /// the three zone observations, same shape/semantics as the JS observe().
-        /// Returns false (all-null zones) when the camera or model isn't ready yet.
-        /// </summary>
+        public void AcceptPacket(Packet packet)
+        {
+            if (packet == null || packet.service != "colex-mediapipe-pose-v1")
+                throw new ArgumentException("Unexpected pose service");
+            Status = packet.status;
+            if (!packet.running || packet.ageSeconds < 0 || packet.ageSeconds >= .5f || float.IsNaN(packet.ageSeconds))
+            { frameRunning = false; detections.Clear(); return; }
+            // Repeated HTTP responses must not extend the life of an old pose.
+            if (packet.frameId <= lastFrame) return;
+            lastFrame = packet.frameId;
+            detections.Clear();
+            foreach (var person in packet.people ?? Array.Empty<Person>())
+            {
+                if (person == null || person.x == null || person.y == null || person.confidence == null
+                    || person.x.Length != 33 || person.y.Length != 33 || person.confidence.Length != 33) continue;
+                var d = new PoseDetection { kpX = new float[17], kpY = new float[17], kpConf = new float[17] };
+                for (int i = 0; i < NumKeypoints; i++)
+                {
+                    int k = MediaPipeIndices[i];
+                    float x = person.x[k], y = person.y[k], confidence = person.confidence[k];
+                    bool finite = !float.IsNaN(x) && !float.IsInfinity(x) && !float.IsNaN(y) && !float.IsInfinity(y)
+                        && !float.IsNaN(confidence) && !float.IsInfinity(confidence);
+                    d.kpX[i] = finite ? 1f - x : -1;
+                    d.kpY[i] = finite ? y : -1;
+                    d.kpConf[i] = finite ? Mathf.Clamp01(confidence) : 0;
+                }
+                detections.Add(d);
+            }
+            if (string.IsNullOrEmpty(packet.jpegBase64)) { frameRunning = false; return; }
+            if (preview == null) preview = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            frameRunning = ImageConversion.LoadImage(preview, Convert.FromBase64String(packet.jpegBase64));
+            if (frameRunning) lastFresh = Time.unscaledTime - packet.ageSeconds;
+        }
+
         public bool TryObserve(MammothSettings cfg, out ZoneObservation?[] zones)
         {
             zones = new ZoneObservation?[3];
-            if (webCam == null || !webCam.isPlaying || webCam.width <= 16 || worker == null) return false;
-            // The game runs faster than the camera: between camera frames, repeat
-            // the last answer instead of reporting nobody (that made the regions
-            // flicker to "No one" every other frame).
-            if (!webCam.didUpdateThisFrame) { System.Array.Copy(lastZones, zones, 3); return true; }
-
-            Status = "ok";
-            RunInference();
+            if (!CameraReady) return false;
             BuildZones(cfg, zones);
-            System.Array.Copy(zones, lastZones, 3);
             return true;
-        }
-
-        void RunInference()
-        {
-            if (inputTensor == null)
-                inputTensor = new Tensor<float>(new TensorShape(1, 3, inputSize, inputSize));
-
-            // NCHW, RGB, 0..1 — matches the (1,3,256,256) BCHW input the model
-            // was exported with, and Ultralytics' 0..1 (not 0..255) normalization.
-            //
-            // CoordOrigin matters here: some cameras/platforms hand WebCamTexture
-            // a vertically-flipped frame (webCam.videoVerticallyMirrored), which
-            // Unity doc'd as not safe to cache — query it fresh every frame. We
-            // want the tensor's row 0 to always be the TOP of the real-world
-            // image (matching the y-down convention mammoth-mapping.js/signals.py
-            // assume for every height/jump calculation), so flip our requested
-            // coordinate origin to compensate whenever the raw frame is mirrored.
-            var origin = webCam.videoVerticallyMirrored ? CoordOrigin.BottomLeft : CoordOrigin.TopLeft;
-            TextureConverter.ToTensor(webCam, inputTensor, new TextureTransform().SetCoordOrigin(origin));
-
-            worker.Schedule(inputTensor);
-            detections.Clear();
-            var peeked = worker.PeekOutput() as Tensor<float>;
-            if (peeked == null) return;
-            using var output = peeked.ReadbackAndClone() as Tensor<float>;
-            if (output == null) return;
-
-            // Shape (1, 56, N): channel-major, so for channel c, anchor a the
-            // flat index is c * N + a (batch is always 0 here).
-            var shape = output.shape;
-            int anchors = shape[2];
-            var data = output.DownloadToArray();
-
-            float Get(int c, int a) => data[c * anchors + a];
-
-            var raw = new List<PoseDetection>(64);
-            for (int a = 0; a < anchors; a++)
-            {
-                float score = Get(4, a);
-                if (score < detectionConfidence) continue;
-
-                float cx = Get(0, a) / inputSize, cy = Get(1, a) / inputSize;
-                float w = Get(2, a) / inputSize, h = Get(3, a) / inputSize;
-
-                var kpX = new float[NumKeypoints];
-                var kpY = new float[NumKeypoints];
-                var kpConf = new float[NumKeypoints];
-                for (int k = 0; k < NumKeypoints; k++)
-                {
-                    kpX[k] = 1f - Get(5 + 3 * k, a) / inputSize; // mirror x
-                    kpY[k] = Get(6 + 3 * k, a) / inputSize;
-                    kpConf[k] = Get(7 + 3 * k, a);
-                }
-
-                raw.Add(new PoseDetection { score = score, cx = 1f - cx, cy = cy, w = w, h = h, kpX = kpX, kpY = kpY, kpConf = kpConf });
-            }
-
-            // Greedy NMS by score, keep up to maxPeople non-overlapping boxes.
-            raw.Sort((p, q) => q.score.CompareTo(p.score));
-            foreach (var d in raw)
-            {
-                if (detections.Count >= maxPeople) break;
-                bool overlaps = false;
-                foreach (var kept in detections)
-                {
-                    if (Iou(d, kept) > nmsIou) { overlaps = true; break; }
-                }
-                if (!overlaps) detections.Add(d);
-            }
-        }
-
-        static float Iou(PoseDetection a, PoseDetection b)
-        {
-            float ax1 = a.cx - a.w / 2, ax2 = a.cx + a.w / 2, ay1 = a.cy - a.h / 2, ay2 = a.cy + a.h / 2;
-            float bx1 = b.cx - b.w / 2, bx2 = b.cx + b.w / 2, by1 = b.cy - b.h / 2, by2 = b.cy + b.h / 2;
-            float ix1 = Mathf.Max(ax1, bx1), iy1 = Mathf.Max(ay1, by1);
-            float ix2 = Mathf.Min(ax2, bx2), iy2 = Mathf.Min(ay2, by2);
-            float iw = Mathf.Max(0, ix2 - ix1), ih = Mathf.Max(0, iy2 - iy1);
-            float inter = iw * ih;
-            float union = a.w * a.h + b.w * b.h - inter;
-            return union <= 0 ? 0 : inter / union;
         }
 
         bool Good(PoseDetection d, int[] ids, float confidence)

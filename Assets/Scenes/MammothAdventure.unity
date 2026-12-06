@@ -60296,7 +60296,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9c798dd225b534412b8e448abc08e472, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Mammoth.MammothPoseEngine
-  modelAsset: {fileID: 5022602860645237092, guid: 573dfdd5506224e15a6abfdb29130bd8, type: 3}
   cameraDeviceIndex: -1
   inputSize: 256
   detectionConfidence: 0.3

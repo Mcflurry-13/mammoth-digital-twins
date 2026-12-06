@@ -6,12 +6,12 @@ Three teammates control one mammoth across a mountain trail, collecting acorns a
 
 **Unity 6000.6.10f1**. Follow [DIGIPHANT_SETUP.md](DIGIPHANT_SETUP.md), restore the pinned assets, then open **Assets/Scenes/Mammoth_UI_Design.unity**. Do not generate a new demo scene: that replaces the designed route/UI with an earlier prototype.
 
-This is the December 4, 2026 snapshot of the locally revised project, based on [Cora's PR #1](https://github.com/cora-lee/colex/pull/1), commit `43eec9f555b7d80303d2755f3cf67566803736f1`. It includes all current runtime/editor programs, the actual working scene, UI illustrations, audio, mappings, Packages and ProjectSettings. Original large meshes and the native pose model are restored from that pinned commit; their Unity `.meta` files stay in this repository. No recordings, caches, builds, virtual environments or local leaderboard records are included.
+This is the December 6, 2026 MediaPipe revision of the locally revised project, based on [Cora's PR #1](https://github.com/cora-lee/colex/pull/1), commit `43eec9f555b7d80303d2755f3cf67566803736f1`. It includes all current runtime/editor programs, the actual working scene, UI illustrations, audio, mappings, Packages and ProjectSettings. Original large meshes are restored from that pinned commit; the MediaPipe model is restored from its versioned Google URL with a SHA-256 check; their Unity `.meta` files stay in this repository. No recordings, caches, builds, virtual environments or local leaderboard records are included.
 
 ## What's implemented
 
 - English menus, three-player setup, tutorial/practice, countdown audio, in-game body mapping, HUD, pause, terrain warnings and results.
-- Native three-person camera tracking using YOLOv8n-pose + Unity Inference Engine; optional browser MediaPipe fallback.
+- Three-person tracking using **MediaPipe Pose Landmarker Full** in a local Python bridge. Unity retains the tuned C# gesture mapping and camera/skeleton UI. The optional browser path also uses MediaPipe.
 - Left player controls speed; center player leans to steer; right player raises both hands to jump and claps to grab.
 - Low acorns use grab; elevated acorns use jump then grab. Early empty attempts stay silent; an uncollected acorn reports MISS only after it is passed.
 - Ice changes speed/steering; mud slows movement. Results rank by acorns descending, then time ascending.
@@ -36,5 +36,7 @@ Each student submits the same team repository URL individually and includes thei
 **Remaining limitation:** Real three-person tracking remains sensitive to framing, occlusion, lighting and camera permissions. Keyboard/synthetic regression results do not establish reliable live three-person performance. The browser fallback also uses an older mapping implementation and needs separate calibration/testing; it should not be assumed identical to the latest native path.
 
 ## Validation and provenance
+
+Run `python3 Tools/setup_mediapipe.py` with Python 3.12 before opening camera setup. YOLO and Unity Inference Engine have been removed from the current runtime.
 
 See [VALIDATION.md](VALIDATION.md) and [THIRD_PARTY.md](THIRD_PARTY.md). `Handoff/` contains the original Python reference source; `Web/` contains the optional browser implementation. Their historical notes describe older prototype behavior; the setup guide here is authoritative for this snapshot.

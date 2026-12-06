@@ -1,63 +1,73 @@
-# DIGIPHANT_SETUP
+# DIGIPHANT_SETUP — MediaPipe edition (December 6, 2026)
 
-## Requirements
+## Requirements and installation
 
-- Unity Editor **6000.6.10f1** (use the exact version recorded in ProjectSettings/ProjectVersion.txt).
-- Python 3 (standard library only) for restoring assets and optional local web server.
-- Internet for the initial pinned asset download and Unity package resolution.
-- Webcam with permission to Unity. Three people must fit in the frame with shoulders and wrists visible. Native camera path uses **YOLOv8n-pose**, not MediaPipe. MediaPipe is used only by the optional browser fallback.
-- macOS was the development platform; Windows and packaged builds have not been validated for this snapshot.
+- Unity **6000.6.10f1**.
+- **Python 3.12** recommended and tested on Apple Silicon macOS. MediaPipe-supported Python >= 3.10 may work; other platforms need their own validation.
+- Webcam, three players visible side by side, network for first-time packages/models.
 
-## Download and restore BEFORE opening Unity
-
-Clone this repository (or download its ZIP and extract it). In a terminal at its root:
+From the repository root:
 
 ```sh
 python3 Tools/restore_assets.py
+python3 Tools/setup_mediapipe.py
+```
+
+Check `python3 --version` first: use `python3.12` in the setup command if another incompatible Python is your default. Setup creates a project-local `.venv`, installs `Tracking/requirements.txt`, and restores the MediaPipe Full float16 v1 model with the checksum in `Tracking/model.json`. Never rename or substitute an ONNX file for this `.task` model. `Tracking/requirements-lock-macos-arm64.txt` records the tested dependency versions. Neither the model nor `.venv` belongs in Git.
+
+## Open the actual game
+
+1. Add this repository root to Unity Hub and open with 6000.6.10f1.
+2. Open `Assets/Scenes/Mammoth_UI_Design.unity`. Do not generate a new demo scene.
+3. Press Play → Start adventure → camera setup. Unity automatically starts the local **MediaPipe** Python bridge. No browser is needed for the default path.
+4. Allow camera access for the Python process if macOS asks. Stop other applications using the camera. This is separate from Unity's earlier webcam permission.
+5. Stand in the left, center and right preview zones. Keep shoulders and wrists visible, hands lowered and apart, and hold still for calibration.
+6. Continue through the tutorial and countdown.
+
+| Player | Action | Game effect |
+|---|---|---|
+| Pink / left | Lower or raise hands | Slow down / speed up |
+| Blue / center | Lean shoulders left or right | Steer |
+| Lilac / right | Raise both hands | Jump |
+| Lilac / right | Open hands then clap | Grab nearby acorn |
+
+Low acorn: clap nearby. High acorn: jump, then clap. Early empty attempts are silent; MISS is shown only after passing an uncollected acorn. Existing gesture thresholds and gameplay/UI rules are retained.
+
+## How recognition works
+
+MediaPipe Pose Landmarker Full → 33 raw body landmarks + camera preview → authenticated loopback HTTP → Unity landmark adapter → existing `MammothGestureMapping` → game.
+
+The adapter mirrors the coordinates once to match the displayed preview and converts selected MediaPipe points to the existing skeleton overlay indices. This index conversion does not use another recognition model. Unity no longer loads or runs YOLO, ONNX or the Inference Engine package. Camera frames remain in memory and are not uploaded or saved.
+
+The service starts only when the camera component is enabled, exits when disabled, and also exits if its Unity parent stops or requests cease. Each play session uses an available loopback port and temporary token. Missing/stale frames clear tracking and disarm gestures rather than replaying the last action.
+
+## Troubleshooting
+
+- **Setup required**: run `python3.12 Tools/setup_mediapipe.py` from this project root.
+- **No camera / access denied**: permit Python camera access in macOS settings, close competing camera applications, return Home and re-enter setup.
+- **Two players in one zone**: that zone deliberately stays untracked. Spread out so each player's shoulders are clearly inside a different zone.
+- **Slow first start**: allow package/model loading and font-cache initialization to finish. Subsequent runs reuse the local cache.
+- **Keyboard preview**: `W/S` speed, `A/D` steer, `Space` jump, `E` grab, `Esc/P` pause. This is not a live gesture test.
+- Standalone builds are not verified by this change. The bridge and `.venv` must be alongside the project's Assets folder for the default editor setup; plan a separate installer for distributed builds.
+
+## Optional older browser path
+
+The existing `Use browser camera` fallback also uses MediaPipe, with its older JavaScript mapping. It is not the default and its gesture tuning is not identical to the current C# mapping. For a performance use the default Python MediaPipe path above.
+
+If needed: run `python3 -m http.server 8080 --bind 127.0.0.1` at the repo root, choose the browser camera button, and open http://localhost:8080/Web/index.html. It fetches Tasks Vision 0.10.14 and Pose Landmarker Lite v1 and sends local state to port 8765. Exit the Python camera mode before using it.
+
+## Checks
+
+```sh
+python3 -m unittest discover -s Tracking -v
+.venv/bin/python Tracking/pose_bridge.py --self-test
 python3 Tools/restore_assets.py --verify
 ```
 
-The manifest fixes every omitted file to a full upstream commit and SHA-256. The restore command only fetches listed assets and refuses to replace a different existing file. All `.meta` files are committed to preserve GUIDs. Keep the folder structure unchanged. The course starter is https://github.com/kommanderpi/studentstarter ; this adapted game's exact model/mesh versions come from Cora's pinned PR commit, not a moving starter main branch.
+On Windows use `.venv\Scripts\python.exe` instead. The model self-test processes an empty image and does not open a camera.
 
-## Open and play
+Unity menu: `Mammoth > MediaPipe > Verify landmark adapter and grab regression`.
+Original reference tests: `python3 -m unittest discover -s Handoff -v`.
+Core tests: `bash Tools/core-tests/run.sh` with Mono installed.
 
-1. Unity Hub → Add project from disk → select this repository root (the folder containing Assets, Packages and ProjectSettings).
-2. Open with 6000.6.10f1; allow first package resolution, asset import and shader compilation to finish.
-3. Open `Assets/Scenes/Mammoth_UI_Design.unity` and press Play.
-4. Start adventure → allow camera access → stand side by side. The left/center/right zones on the preview determine roles. Keep hands lowered and apart, and hold still for the 3-second calibration.
-5. Continue through the tutorial and ready/countdown screens.
-
-| Player | Action | Effect |
-|---|---|---|
-| Left (pink) | Lower / raise hands | Slower / faster |
-| Center (blue) | Lean shoulders left / right | Steer |
-| Right (lilac) | Raise both hands | Jump |
-| Right (lilac) | Open hands, then clap | Grab nearby acorn |
-
-Move toward an acorn before clapping. High acorns require a jump followed by a clap. Opening hands again rearms the next clap. Early empty grabs intentionally have no MISS notification. MISS means an acorn has actually been passed without collection.
-
-## Keyboard preview (no camera required)
-
-Select **Keyboard preview** on setup. `W/S`: speed, `A/D`: steering, `Space`: jump, `E`: grab, `Esc/P`: pause. This is a test mode, not proof of live gesture performance.
-
-## Camera troubleshooting / optional browser fallback
-
-If no image appears, stop Play, check System Settings → Privacy & Security → Camera → Unity, close other camera users, and restart the editor if needed. Reopen the same saved scene. Do not delete project assets or reset the scene to repair camera permissions.
-
-For the browser fallback, start this from the repository root:
-
-```sh
-python3 -m http.server 8080 --bind 127.0.0.1
-```
-
-Choose **Use browser camera** in setup, or set MammothStateReceiver to **Listen**. Open http://localhost:8080/Web/index.html and start its camera. It sends state and a preview thumbnail to Unity on loopback port 8765. Browser dependencies are MediaPipe Tasks Vision 0.10.14 and Google's pose_landmarker_lite float16 version 1; both are downloaded by the page. No local `.task` file is committed. This older fallback is not equivalent to the latest native gesture thresholds; test it separately before a performance.
-
-## Tests
-
-- Unity menu: `Mammoth > Designed UI > Verify grab then jump feedback`.
-- Unity menu: `Mammoth > Designed UI > Run full flow integration check` (synthetic controls; not a live performance).
-- Original Python reference tests: `cd Handoff` then `python3 -m unittest -v` (no pip dependencies).
-- Core C# tests: `bash Tools/core-tests/run.sh` if Mono's `mcs` and `mono` are installed.
-- `python3 Tools/restore_assets.py --verify` checks every omitted asset after restoration.
-
-Review tools may write outputs to `../../work/` relative to the project, as in the original workspace. These are development tools; the game does not need that directory. Do not include generated screenshots/recordings or local player records in the submission.
+Live three-person framing, clap sensitivity and operating-system camera permission still need an on-site test; automated checks do not replace that performance.

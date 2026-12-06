@@ -12,7 +12,7 @@ namespace Mammoth
     {
         [InspectorName("Poll an external lab (Python)")] Poll,
         [InspectorName("Listen for a browser page to push /state")] Listen,
-        [InspectorName("In-Unity camera (no browser, no HTTP)")] InUnityCamera,
+        [InspectorName("MediaPipe camera (local Python bridge)")] MediaPipeCamera,
     }
 
     /// <summary>
@@ -25,11 +25,8 @@ namespace Mammoth
     /// camera and the v3 gesture mapping in JavaScript (Web/) POSTs each state as
     /// JSON to this endpoint instead of Unity polling anything. Loopback only.
     ///
-    /// InUnityCamera: no browser, no HTTP at all. A MammothPoseEngine on the same
-    /// GameObject reads the Mac's webcam directly via WebCamTexture and runs
-    /// YOLOv8n-pose through Unity Inference Engine; a MammothGestureMapping (a C#
-    /// port of Web/mammoth-mapping.js) turns the per-frame zone observations into
-    /// a MammothState, which is pushed straight into Tracker in Update().
+    /// MediaPipeCamera: a local Python Pose Landmarker sends raw landmarks and
+    /// a preview frame. Unity applies the current C# MammothGestureMapping.
     /// </summary>
     public class MammothStateReceiver : MonoBehaviour
     {
@@ -45,16 +42,16 @@ namespace Mammoth
         [Tooltip("Port Unity listens on for the browser page's POST /state. Loopback only.")]
         public int listenPort = 8765;
 
-        [Header("In-Unity camera mode")]
+        [Header("MediaPipe camera mode")]
         [Tooltip("Assign the MammothPoseEngine component (usually on this same GameObject).")]
         public MammothPoseEngine poseEngine;
 
         MammothGestureMapping mapping;
 
-        /// <summary>In-Unity camera mode only: skip the hold-still calibration (testing).</summary>
+        /// <summary>MediaPipe camera mode only: skip the hold-still calibration (testing).</summary>
         public bool ForceCalibrate()
         {
-            if (mode != MammothSourceMode.InUnityCamera || mapping == null) return false;
+            if (mode != MammothSourceMode.MediaPipeCamera || mapping == null) return false;
             mapping.ForceCalibrate();
             return true;
         }
@@ -128,7 +125,7 @@ namespace Mammoth
 
         void Update()
         {
-            if (mode == MammothSourceMode.InUnityCamera) { UpdateInUnityCamera(); return; }
+            if (mode == MammothSourceMode.MediaPipeCamera) { UpdateInUnityCamera(); return; }
             if (mode != MammothSourceMode.Listen) return;
             Tracker.ReceiveTimeout = receiveTimeout;
             Tracker.RequireTeamMode = requireTeamMode;
@@ -161,7 +158,7 @@ namespace Mammoth
             }
         }
 
-        // ---------------- In-Unity camera mode ----------------
+        // ---------------- MediaPipe camera mode ----------------
 
         void StartInUnityCamera()
         {
@@ -172,7 +169,7 @@ namespace Mammoth
             if (poseEngine == null)
             {
                 Status = "no MammothPoseEngine assigned";
-                Debug.LogError("[Mammoth] InUnityCamera mode needs a MammothPoseEngine component.");
+                Debug.LogError("[Mammoth] MediaPipe camera mode needs a MammothPoseEngine component.");
                 return;
             }
             if (!poseEngine.enabled) poseEngine.enabled = true;
@@ -197,6 +194,10 @@ namespace Mammoth
             var cfg = MammothSettingsAsset.Load(false);
             if (!poseEngine.TryObserve(cfg, out var zones))
             {
+                // A missing camera frame must disarm gestures, not freeze an armed clap.
+                var lost = mapping.Update(new ZoneObservation?[3], Time.unscaledTimeAsDouble);
+                lost.running = false;
+                Tracker.Push(lost, Time.unscaledTimeAsDouble);
                 Status = poseEngine.Status;
                 return;
             }
