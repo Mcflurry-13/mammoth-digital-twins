@@ -9,7 +9,7 @@ namespace Mammoth.EditorTools {
   const string Key="Mammoth.AcornMotionReview";
   const BindingFlags Flags=BindingFlags.Instance|BindingFlags.NonPublic;
   static int stage,index;static double at;
-  static string Output=>Path.GetFullPath("../../work/acorn-motion-review");
+  static string Output=>MammothDiagnostics.PathFor("acorn-motion-review");
   static MammothAcornMotionReview(){EditorApplication.update+=Tick;}
   [MenuItem("Mammoth/Designed UI/Review restored acorn motion")]
   static void Run(){MammothDesignedUIReview.Prepare();Directory.CreateDirectory(Output);File.WriteAllText(Path.Combine(Output,"report.txt"),"Visual motion review; synthetic triggers; scores not persisted.\n");SessionState.SetBool(Key,true);EditorApplication.isPlaying=true;}

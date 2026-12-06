@@ -96,7 +96,7 @@ namespace Mammoth.EditorTools {
    }
    flow.totalAcorns=occupied.Count;EditorUtility.SetDirty(flow);
    report.AppendLine($"PLACEMENT_OK: {occupied.Count} acorns; {moved} moved; clear of rendered obstacle bounds with 0.75m acorn envelope and body approach clearance.");
-   File.WriteAllText(Path.GetFullPath("../../work/route-polish-report.txt"),report.ToString());AssetDatabase.SaveAssets();
+   File.WriteAllText(MammothDiagnostics.PathFor("route-polish-report.txt"),report.ToString());AssetDatabase.SaveAssets();
    Debug.Log("ROUTE_POLISH_OK: surfaces aligned, reward clearance checked; moved="+moved);
   }
   static MammothTerrainSegment Segment(float a,float b,int type)=>new MammothTerrainSegment{startZ=a,endZ=b,type=(MammothTerrainType)type};

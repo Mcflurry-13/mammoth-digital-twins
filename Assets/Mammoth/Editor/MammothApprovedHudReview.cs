@@ -9,7 +9,7 @@ namespace Mammoth.EditorTools {
   const string Key="Mammoth.ApprovedHudReview";
   const BindingFlags Flags=BindingFlags.Instance|BindingFlags.NonPublic;
   static int stage;static double at;static int lastFrame=-1;
-  static string Output=>Path.GetFullPath("../../work/approved-hud-review");
+  static string Output=>MammothDiagnostics.PathFor("approved-hud-review");
   static MammothApprovedHudReview(){EditorApplication.update+=Tick;}
   [MenuItem("Mammoth/Designed UI/Review approved Figma HUD")]
   static void Run(){MammothDesignedUIReview.Prepare();Directory.CreateDirectory(Output);File.WriteAllText(Path.Combine(Output,"report.txt"),"Current Unity HUD; test input; scores not persisted.\n");SessionState.SetBool(Key,true);EditorApplication.isPlaying=true;}

@@ -11,7 +11,7 @@ namespace Mammoth.EditorTools
         {
             if (EditorApplication.isPlaying) throw new InvalidOperationException("Stop Play mode before clearing records.");
             const string key = "mammoth.besttimes.v1";
-            string folder = Path.GetFullPath("../../work/leaderboard-backups");
+            string folder = MammothDiagnostics.PathFor("leaderboard-backups");
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt"), PlayerPrefs.GetString(key, ""));
             PlayerPrefs.DeleteKey(key);

@@ -23,7 +23,7 @@ namespace Mammoth.EditorTools
         static float worstContactError;
         static double nextVideoFrame, rulesSeen, readySeen;
         static int videoFrame, lastRenderedFrame=-1;
-        static string Output => Path.GetFullPath("../../work/unity-full-run");
+        static string Output => MammothDiagnostics.PathFor("unity-full-run");
         static MammothFullRunCheck() { EditorApplication.update += Tick; }
         static object Get(object obj, string name) => obj.GetType().GetField(name, Flags).GetValue(obj);
         static void Call(object obj, string name, params object[] args) => obj.GetType().GetMethod(name, Flags).Invoke(obj, args);

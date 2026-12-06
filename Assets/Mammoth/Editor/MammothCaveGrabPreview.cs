@@ -10,7 +10,7 @@ namespace Mammoth.EditorTools {
  const string Key="Mammoth.CaveGrabPreview";
  const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
  static int stage,frame,lastFrame=-1,caught,miss; static double at,nextCapture,deadline;
- static MammothReward target,next; static string Dir=>Path.GetFullPath("../../work/cave-grab-preview");
+ static MammothReward target,next; static string Dir=>MammothDiagnostics.PathFor("cave-grab-preview");
  static void Call(object o,string n,params object[] a)=>o.GetType().GetMethod(n,F).Invoke(o,a);
  static void Log(string s){File.AppendAllText(Path.Combine(Dir,"report.txt"),s+"\n");Debug.Log("CAVE_GRAB "+s);}
  static MammothCaveGrabPreview(){EditorApplication.update+=Tick;}

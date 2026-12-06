@@ -16,7 +16,7 @@ namespace Mammoth.EditorTools {
  var b=mesh.bounds; b.Expand(1.2f); if(b.Contains(r.transform.position)) s.AppendLine($" OVERLAP {o.name} bounds={mesh.bounds}");
  }
  }
- File.WriteAllText(Path.GetFullPath("../../work/terrain-reward-audit.txt"),s.ToString()); Debug.Log("TERRAIN_REWARD_AUDIT_READY");
+ File.WriteAllText(MammothDiagnostics.PathFor("terrain-reward-audit.txt"),s.ToString()); Debug.Log("TERRAIN_REWARD_AUDIT_READY");
  }
  }
 }

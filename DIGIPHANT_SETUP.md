@@ -67,6 +67,10 @@ python3 Tools/restore_assets.py --verify
 On Windows use `.venv\Scripts\python.exe` instead. The model self-test processes an empty image and does not open a camera.
 
 Unity menu: `Mammoth > MediaPipe > Verify landmark adapter and grab regression`.
+Editor check reports are written inside `Library/MammothDiagnostics`, so they do not require the author's folder layout.
+
+For a reproducible diagnostic without opening a camera, developers may set `COLEX_MEDIAPIPE_TEST_IMAGE` to an absolute image path before launching Unity. This still runs the real MediaPipe model, but the status explicitly identifies diagnostic-image input. Unset this variable for normal play. Sample images are not bundled.
+
 Original reference tests: `python3 -m unittest discover -s Handoff -v`.
 Core tests: `bash Tools/core-tests/run.sh` with Mono installed.
 

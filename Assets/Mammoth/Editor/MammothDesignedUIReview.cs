@@ -67,7 +67,7 @@ namespace Mammoth.EditorTools
             if (f == null) return;
             var c = UnityEngine.Object.FindFirstObjectByType<MammothController>();
             int index = step / 2;
-            var output = Path.GetFullPath("../../work/unity-ui-review");
+            var output = MammothDiagnostics.PathFor("unity-ui-review");
             Directory.CreateDirectory(output);
             if (index >= Cases.Length)
             {

@@ -198,7 +198,7 @@ namespace Mammoth
         void EnterHome()
         {
             State = MammothFlowState.Home;
-            if (!keyboardMode) StartCamera();
+            StopCamera();
             DestroyPracticeAcorn();
             if (controller != null) controller.ResetRun();
             SetControl(false, false, false);

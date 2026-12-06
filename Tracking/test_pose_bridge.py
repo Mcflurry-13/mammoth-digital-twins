@@ -1,8 +1,18 @@
 import unittest
 from types import SimpleNamespace
-from pose_bridge import LatestFrame, serialize_poses
+from pose_bridge import LatestFrame, serialize_poses, parent_is_running
+from unittest.mock import patch
 
 class BridgeTests(unittest.TestCase):
+    def test_windows_parent_check_never_sends_a_termination_signal(self):
+        with patch('pose_bridge.os.name', 'nt'), patch('pose_bridge.os.kill') as kill:
+            self.assertTrue(parent_is_running(123))
+            kill.assert_not_called()
+
+    def test_missing_unix_parent_stops_bridge(self):
+        with patch('pose_bridge.os.name', 'posix'), patch('pose_bridge.os.kill', side_effect=ProcessLookupError):
+            self.assertFalse(parent_is_running(123))
+
     def test_keeps_all_33_points_unmirrored_and_uses_both_confidences(self):
         point = SimpleNamespace(x=.2, y=.6, visibility=.9, presence=.7)
         person = serialize_poses([[point] * 33])[0]

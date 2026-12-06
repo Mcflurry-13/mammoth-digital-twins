@@ -32,12 +32,12 @@ class LatestFrame:
         self.people = []
         self.jpeg = ''
 
-    def publish(self, people, jpeg):
+    def publish(self, people, jpeg, status='MediaPipe camera connected'):
         with self.lock:
             self.frame_id += 1
             self.updated = time.monotonic()
             self.running = True
-            self.status = 'MediaPipe camera connected'
+            self.status = status
             self.people = people
             self.jpeg = base64.b64encode(jpeg).decode('ascii')
 
@@ -78,15 +78,20 @@ def capture(latest, stop, camera):
         import cv2
         import mediapipe as mp
         with detector() as pose:
-            cap = cv2.VideoCapture(max(0, camera))
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 960)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 540)
-            cap.set(cv2.CAP_PROP_FPS, 30)
-            if not cap.isOpened():
-                raise RuntimeError('Camera unavailable. Allow Python camera access, close other camera apps, then retry.')
+            test_image = os.environ.get('COLEX_MEDIAPIPE_TEST_IMAGE', '')
+            diagnostic = cv2.imread(test_image) if test_image else None
+            if test_image and diagnostic is None:
+                raise RuntimeError('Diagnostic image could not be read: ' + test_image)
+            if diagnostic is None:
+                cap = cv2.VideoCapture(max(0, camera))
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 960)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 540)
+                cap.set(cv2.CAP_PROP_FPS, 30)
+                if not cap.isOpened():
+                    raise RuntimeError('Camera unavailable. Allow Python camera access, close other camera apps, then retry.')
             previous = 0
             while not stop.is_set():
-                ok, frame = cap.read()
+                ok, frame = (True, diagnostic) if diagnostic is not None else cap.read()
                 if not ok:
                     raise RuntimeError('Camera disconnected. Return Home, then start camera setup again.')
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -97,7 +102,11 @@ def capture(latest, stop, camera):
                 preview = cv2.resize(frame, (640, round(640 * frame.shape[0] / frame.shape[1])))
                 ok, encoded = cv2.imencode('.jpg', preview, [cv2.IMWRITE_JPEG_QUALITY, 70])
                 if ok:
-                    latest.publish(serialize_poses(result.pose_landmarks), encoded.tobytes())
+                    latest.publish(serialize_poses(result.pose_landmarks), encoded.tobytes(),
+                                   'MediaPipe diagnostic image (no live camera)' if diagnostic is not None
+                                   else 'MediaPipe camera connected')
+                if diagnostic is not None:
+                    stop.wait(.03)
     except Exception as error:
         latest.fail(str(error))
     finally:
@@ -114,6 +123,19 @@ def self_test():
         print(json.dumps(dict(service=SERVICE, model='pose_landmarker_full',
                               mediapipe=mp.__version__, blankFramePeople=len(result.pose_landmarks),
                               inference='passed', liveCameraTest=False)))
+
+
+def parent_is_running(pid):
+    # Windows os.kill(pid, 0) terminates the process; rely on the idle lease there.
+    if not pid or os.name == 'nt':
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 def main():
@@ -161,11 +183,8 @@ def main():
     worker.start()
     try:
         while time.monotonic() - last_request[0] < 30:
-            if args.parent:
-                try:
-                    os.kill(args.parent, 0)
-                except ProcessLookupError:
-                    break
+            if not parent_is_running(args.parent):
+                break
             server.handle_request()
     finally:
         stop.set()
